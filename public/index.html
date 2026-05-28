@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ライブ文字起こし</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #0f0f0f;
+      color: #f0f0f0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    header {
+      padding: 24px 0 8px;
+      font-size: 13px;
+      color: #888;
+      letter-spacing: 0.05em;
+    }
+
+    #chat {
+      flex: 1;
+      width: 100%;
+      max-width: 600px;
+      overflow-y: auto;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .bubble {
+      max-width: 78%;
+      padding: 10px 14px;
+      border-radius: 18px;
+      font-size: 15px;
+      line-height: 1.5;
+      word-break: break-word;
+    }
+
+    .bubble.user {
+      align-self: flex-end;
+      background: #1d6ef5;
+      border-bottom-right-radius: 4px;
+      cursor: pointer;
+    }
+
+    .bubble.user:hover { background: #2d7ef8; }
+
+    .bubble.user[contenteditable="true"] {
+      outline: 2px solid #90caf9;
+      cursor: text;
+      background: #1d6ef5;
+    }
+
+    .bubble.ai {
+      align-self: flex-start;
+      background: #2a2a2a;
+      border-bottom-left-radius: 4px;
+    }
+
+    #status {
+      font-size: 13px;
+      color: #888;
+      padding: 8px 0;
+      min-height: 28px;
+      text-align: center;
+    }
+
+    #status.active { color: #4caf50; }
+    #status.processing { color: #ffa726; }
+    #status.speaking { color: #42a5f5; }
+
+    #controls {
+      padding: 24px 0 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    #copy-btn, #auto-btn, #transcript-btn {
+      background: none;
+      border: 1px solid #444;
+      color: #888;
+      font-size: 13px;
+      padding: 6px 14px;
+      border-radius: 20px;
+      cursor: pointer;
+      transition: color 0.15s, border-color 0.15s, background 0.15s;
+    }
+
+    #copy-btn:hover, #auto-btn:hover, #transcript-btn:hover { color: #f0f0f0; border-color: #888; }
+
+    #mic-btn {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: none;
+      background: #1d6ef5;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, transform 0.1s, box-shadow 0.15s;
+      box-shadow: 0 0 0 0 rgba(29, 110, 245, 0.4);
+    }
+
+    #mic-btn:hover { background: #2d7ef8; }
+
+    #mic-btn.listening {
+      background: #e53935;
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+
+    #mic-btn:disabled {
+      background: #333;
+      cursor: not-allowed;
+      animation: none;
+    }
+
+    @keyframes pulse {
+      0%   { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0.5); }
+      70%  { box-shadow: 0 0 0 18px rgba(229, 57, 53, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0); }
+    }
+
+    #mic-icon { width: 28px; height: 28px; fill: #fff; }
+
+    #interim {
+      font-size: 13px;
+      color: #666;
+      min-height: 20px;
+      text-align: center;
+      padding: 0 20px;
+      font-style: italic;
+    }
+
+    #auto-btn.active {
+      background: #7b1fa2;
+      border-color: #7b1fa2;
+      color: #fff;
+    }
+
+    #transcript-btn.active {
+      background: #00695c;
+      border-color: #00695c;
+      color: #fff;
+    }
+
+    #mic-btn.auto-listening {
+      background: #7b1fa2;
+      animation: pulse-auto 1.2s ease-in-out infinite;
+    }
+
+    @keyframes pulse-auto {
+      0%   { box-shadow: 0 0 0 0 rgba(123, 31, 162, 0.5); }
+      70%  { box-shadow: 0 0 0 18px rgba(123, 31, 162, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(123, 31, 162, 0); }
+    }
+  </style>
+</head>
+<body>
+  <header>AI 通話</header>
+
+  <div id="chat"></div>
+
+  <div id="interim"></div>
+  <div id="status">マイクボタンを押して話しかけてください</div>
+
+  <div id="controls">
+    <div style="display:flex;gap:8px;">
+      <button id="copy-btn">履歴をコピー</button>
+      <button id="auto-btn">自動会話</button>
+      <button id="transcript-btn">文字起こし</button>
+    </div>
+    <div id="silence-setting" style="display:flex;align-items:center;gap:8px;font-size:13px;color:#888;">
+      <label for="silence-slider">待機時間</label>
+      <input id="silence-slider" type="range" min="500" max="5000" step="500" value="2000" style="accent-color:#7b1fa2;width:100px;" />
+      <span id="silence-label">2.0秒</span>
+    </div>
+    <button id="mic-btn" title="話す">
+      <svg id="mic-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V20H9v2h6v-2h-2v-2.07A7 7 0 0 0 19 11h-2z"/>
+      </svg>
+    </button>
+  </div>
+
+  <script>
+    const copyBtn = document.getElementById('copy-btn')
+    const autoBtn = document.getElementById('auto-btn')
+    const transcriptBtn = document.getElementById('transcript-btn')
+    const chatEl = document.getElementById('chat')
+    const statusEl = document.getElementById('status')
+    const interimEl = document.getElementById('interim')
+    const micBtn = document.getElementById('mic-btn')
+
+    let history = []
+    let isListening = false
+    let autoMode = false
+    let transcriptMode = false
+    let silenceTimeout = 2000
+
+    // --- MediaRecorder / STT state ---
+    let mediaStream = null
+    let mediaRecorder = null
+    let audioChunks = []
+    let audioCtx = null
+    let silenceInterval = null
+    let currentSttController = null
+
+    const MIME_TYPE = (() => {
+      for (const t of ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg']) {
+        if (MediaRecorder.isTypeSupported(t)) return t
+      }
+      return ''
+    })()
+
+    if (!MIME_TYPE) {
+      statusEl.textContent = 'このブラウザは音声録音に対応していません'
+      micBtn.disabled = true
+      autoBtn.disabled = true
+    }
+
+    async function ensureStream() {
+      if (mediaStream) return
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    }
+
+    async function startListening() {
+      if (isListening) return
+      try {
+        await ensureStream()
+      } catch (err) {
+        setStatus('', `マイクエラー: ${err.message}`)
+        return
+      }
+
+      audioChunks = []
+      mediaRecorder = new MediaRecorder(mediaStream, { mimeType: MIME_TYPE })
+
+      let interimController = null
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size < 500) return
+        audioChunks.push(e.data)
+        // interim: 最新チャンクだけ送って暫定テキストを表示（結果は捨てる）
+        interimController?.abort()
+        interimController = new AbortController()
+        const blob = new Blob([e.data], { type: MIME_TYPE })
+        transcribeSingle(blob, interimController.signal)
+          .then(text => { if (text) interimEl.textContent = text })
+          .catch(() => {})
+      }
+
+      mediaRecorder.onstop = async () => {
+        isListening = false
+        micBtn.classList.remove('listening', 'auto-listening')
+        clearInterval(silenceInterval)
+        interimController?.abort()
+        interimEl.textContent = ''
+
+        if (audioChunks.length === 0) { onNoSpeech(); return }
+
+        if (transcriptMode) {
+          const text = await transcribeAll()
+          if (text) addBubble('user', text)
+          if (autoMode) setTimeout(() => { if (autoMode && transcriptMode) startListening() }, 50)
+          else setStatus('', 'マイクボタンを押して話しかけてください')
+          return
+        }
+
+        setStatus('processing', '文字起こし中...')
+        const text = await transcribeAll()
+        if (text) await sendMessage(text)
+        else onNoSpeech()
+      }
+
+      mediaRecorder.start(2000) // 2秒ごとにチャンクを切り出してinterimへ
+      isListening = true
+
+      if (autoMode) {
+        micBtn.classList.add('auto-listening')
+        setStatus('active', '自動会話モード — 聞いています...')
+        setupSilenceDetection()
+      } else {
+        micBtn.classList.add('listening')
+        setStatus('active', '聞いています...')
+      }
+    }
+
+    function stopListening() {
+      if (mediaRecorder && isListening) mediaRecorder.stop()
+    }
+
+    function onNoSpeech() {
+      if (autoMode) {
+        setTimeout(() => { if (autoMode) startListening() }, 600)
+      } else {
+        micBtn.disabled = false
+        setStatus('', 'マイクボタンを押して話しかけてください')
+      }
+    }
+
+    function setupSilenceDetection() {
+      if (!audioCtx) audioCtx = new AudioContext()
+      if (audioCtx.state === 'suspended') audioCtx.resume()
+      const source = audioCtx.createMediaStreamSource(mediaStream)
+      const analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 2048
+      source.connect(analyser)
+
+      let silentMs = 0
+      let hasSpeech = false
+      clearInterval(silenceInterval)
+      silenceInterval = setInterval(() => {
+        if (!isListening) { clearInterval(silenceInterval); return }
+        const buf = new Float32Array(analyser.fftSize)
+        analyser.getFloatTimeDomainData(buf)
+        const rms = Math.sqrt(buf.reduce((s, v) => s + v * v, 0) / buf.length)
+        if (rms > 0.01) { hasSpeech = true; silentMs = 0 }
+        else if (hasSpeech) {
+          silentMs += 100
+          if (silentMs >= silenceTimeout) { clearInterval(silenceInterval); stopListening() }
+        }
+      }, 100)
+    }
+
+    async function transcribeSingle(blob, signal) {
+      const form = new FormData()
+      form.append('audio', blob, 'audio.webm')
+      const res = await fetch('/api/stt', { method: 'POST', body: form, signal })
+      const data = await res.json()
+      return (data.text ?? '').trim()
+    }
+
+    async function transcribeAll() {
+      currentSttController?.abort()
+      currentSttController = new AbortController()
+      try {
+        return await transcribeSingle(
+          new Blob(audioChunks, { type: MIME_TYPE }),
+          currentSttController.signal
+        )
+      } catch { return '' }
+    }
+
+    function stopAutoMode() {
+      autoMode = false
+      currentSttController?.abort()
+      clearInterval(silenceInterval)
+      autoBtn.classList.remove('active')
+      speechSynthesis.cancel()
+      if (isListening) stopListening()
+      micBtn.disabled = false
+      setStatus('', 'マイクボタンを押して話しかけてください')
+    }
+
+    transcriptBtn.addEventListener('click', () => {
+      transcriptMode = !transcriptMode
+      transcriptBtn.classList.toggle('active', transcriptMode)
+    })
+
+    autoBtn.addEventListener('click', () => {
+      if (autoMode) {
+        stopAutoMode()
+      } else {
+        autoMode = true
+        autoBtn.classList.add('active')
+        startListening()
+      }
+    })
+
+    copyBtn.addEventListener('click', () => {
+      const lines = [...chatEl.querySelectorAll('.bubble')].map(el =>
+        `${el.classList.contains('user') ? 'あなた' : 'AI'}: ${el.textContent}`
+      ).join('\n')
+
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(lines).then(() => {
+          copyBtn.textContent = 'コピーしました！'
+          setTimeout(() => { copyBtn.textContent = '履歴をコピー' }, 2000)
+        }).catch(() => fallbackCopy(lines))
+      } else {
+        fallbackCopy(lines)
+      }
+    })
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+      copyBtn.textContent = 'コピーしました！'
+      setTimeout(() => { copyBtn.textContent = '履歴をコピー' }, 2000)
+    }
+
+    micBtn.addEventListener('click', () => {
+      if (autoMode) return
+      if (isListening) stopListening()
+      else startListening()
+    })
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && !e.repeat && !micBtn.disabled && !autoMode) {
+        e.preventDefault()
+        if (isListening) stopListening()
+        else startListening()
+      }
+    })
+
+    // --- Chat logic ---
+    function setStatus(type, text) {
+      statusEl.className = type
+      statusEl.textContent = text
+    }
+
+    function addBubble(role, text) {
+      const div = document.createElement('div')
+      div.className = `bubble ${role}`
+      div.textContent = text
+      if (role === 'user') div.addEventListener('click', () => startEditing(div))
+      chatEl.appendChild(div)
+      chatEl.scrollTop = chatEl.scrollHeight
+    }
+
+    function startEditing(div) {
+      if (div.contentEditable === 'true') return
+      const original = div.textContent
+      div.contentEditable = 'true'
+      div.focus()
+      const range = document.createRange()
+      range.selectNodeContents(div)
+      range.collapse(false)
+      const sel = window.getSelection()
+      sel.removeAllRanges()
+      sel.addRange(range)
+
+      function commit() {
+        div.contentEditable = 'false'
+        if (!div.textContent.trim()) div.textContent = original
+      }
+      function cancel() {
+        div.textContent = original
+        div.contentEditable = 'false'
+      }
+
+      div.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit() }
+        if (e.key === 'Escape') cancel()
+      })
+      div.addEventListener('blur', commit, { once: true })
+    }
+
+    async function sendMessage(text) {
+      addBubble('user', text)
+
+      micBtn.disabled = true
+      setStatus('processing', '考えています...')
+
+      history.push({ role: 'user', parts: [{ text }] })
+
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text, history: history.slice(0, -1).slice(-10) }),
+        })
+        const { response } = await res.json()
+
+        history.push({ role: 'model', parts: [{ text: response }] })
+        addBubble('ai', response)
+        speak(response)
+      } catch (err) {
+        setStatus('', `エラーが発生しました: ${err.message}`)
+        micBtn.disabled = false
+      }
+    }
+
+    function speak(text) {
+      const utter = new SpeechSynthesisUtterance(text)
+      utter.lang = 'ja-JP'
+
+      const voices = speechSynthesis.getVoices()
+      const voice = voices.find(v => v.name === 'O-ren') || voices.find(v => v.lang.startsWith('ja'))
+      if (voice) utter.voice = voice
+
+      setStatus('speaking', 'AIが話しています...')
+      utter.onend = () => {
+        micBtn.disabled = false
+        if (autoMode) {
+          setTimeout(() => { if (autoMode) startAutoListening() }, 300)
+        } else {
+          setStatus('', 'マイクボタンを押して話しかけてください')
+        }
+      }
+      speechSynthesis.speak(utter)
+    }
+
+    const silenceSlider = document.getElementById('silence-slider')
+    const silenceLabelEl = document.getElementById('silence-label')
+    silenceSlider.addEventListener('input', () => {
+      silenceTimeout = parseInt(silenceSlider.value)
+      silenceLabelEl.textContent = (silenceTimeout / 1000).toFixed(1) + '秒'
+    })
+
+    speechSynthesis.onvoiceschanged = () => {}
+  </script>
+</body>
+</html>

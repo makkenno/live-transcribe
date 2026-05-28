@@ -1,0 +1,26 @@
+{
+  "name": "live-transcribe",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n next,whisper -c blue,magenta --kill-others-on-fail \"pnpm dev:next\" \"pnpm dev:whisper\"",
+    "dev:next": "next dev",
+    "dev:whisper": "cd \"${WHISPER_DIR:-$HOME/WorkDir/whisper.cpp}\" && ./build/bin/whisper-server -m \"${WHISPER_MODEL:-models/ggml-base.bin}\" --port \"${WHISPER_PORT:-8080}\"",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "next": "^16.2.6",
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "concurrently": "^9.2.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}
